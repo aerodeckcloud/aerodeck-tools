@@ -45,3 +45,15 @@ How to review:
 - Duplicated logic of about five identical lines, or the same validation in two places → MAJOR. The shared client belongs in `packages/api-client`.
 - A function past about 50 lines, or a public function missing type hints → MINOR.
 - Commented-out code, debug prints, or a leftover `breakpoint()` → MINOR.
+
+## Releases
+
+A release is a GitHub release of this source tree. GitHub attaches the source zip and tar.gz. The workflow uploads nothing else.
+
+- An npm publish, a binary, or an extra release asset → BLOCKER.
+- A release job that runs on a pull request, or that uses a token other than the default `GITHUB_TOKEN` → BLOCKER.
+- The release job runs on a push to `main`, after the unit tests pass. `contents: write` on that job is required to push the tag.
+- Commits that should cut a release use conventional messages. `feat:` bumps the minor version. `fix:` bumps the patch version. A commit without `feat:` or `fix:` does not cut a release.
+- The first tag is `v0.1.0`, the same version the MCP server reports. A first automatic version of `1.0.0` → BLOCKER.
+- After `v0.1.0` exists, conventional commits on `main` cut the next release.
+- semantic-release in the release workflow is a CI tool. It is not a runtime dependency of the Python scripts.
