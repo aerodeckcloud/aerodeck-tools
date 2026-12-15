@@ -55,10 +55,13 @@ def main() -> None:
         raise SystemExit("the GitHub release must not upload extra assets")
     analyzer = next(item for item in plugins if isinstance(item, list) and item[0] == "@semantic-release/commit-analyzer")
     rules = analyzer[1]["releaseRules"]
-    if rules[:2] != [
+    if {"release": False} in rules:
+        raise SystemExit("a release rule with no type matches every commit")
+    if rules != [
         {"type": "feat", "release": "minor"},
         {"type": "fix", "release": "patch"},
-    ] or rules[-1] != {"release": False}:
+        {"type": "perf", "release": False},
+    ]:
         raise SystemExit("only feat and fix commits may cut a release")
     print("release workflow checks passed")
 

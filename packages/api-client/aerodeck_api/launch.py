@@ -78,7 +78,7 @@ def _allow_launch(request: Request, deployment_id: str) -> None:
 def _discard(request: Request, deployment_id: str) -> None:
     try:
         request("POST", f"/api/v1/deployments/{_segment(deployment_id)}/discard", None)
-    except Exception:
+    except LaunchStopped:
         return
 
 

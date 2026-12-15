@@ -5,10 +5,11 @@
     [
       "@semantic-release/commit-analyzer",
       {
+        "parserOpts": {"noteKeywords": ["AERODECK_DO_NOT_USE"]},
         "releaseRules": [
           {"type": "feat", "release": "minor"},
           {"type": "fix", "release": "patch"},
-          {"release": false}
+          {"type": "perf", "release": false}
         ]
       }
     ],
