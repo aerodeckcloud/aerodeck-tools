@@ -1,0 +1,77 @@
+name: Release
+
+# GitHub source archive only. The first tag is v0.1.0. Later feat and fix
+# commits on main cut the next release. This workflow does not publish a package.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: CLI unit tests
+        working-directory: packages/cli
+        run: python tests/test_cli.py
+
+      - name: MCP unit tests
+        working-directory: packages/mcp-server
+        run: python tests/test_tools.py
+
+      - name: Workflow checks
+        run: python tests/test_security_workflow.py && python tests/test_release_workflow.py
+
+  release:
+    name: GitHub release
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "26"
+
+      - name: Publish the source release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tags="$(git ls-remote --tags origin 'refs/tags/v*')"
+          if [ -z "$tags" ]; then
+            gh release create v0.1.0 \
+              --target "$GITHUB_SHA" \
+              --title "v0.1.0" \
+              --notes "Source archive of the AeroDeck CLI and MCP server."
+            exit 0
+          fi
+          npm install --no-save --ignore-scripts semantic-release@26.0.2
+          npx semantic-release

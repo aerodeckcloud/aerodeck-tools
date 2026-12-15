@@ -53,7 +53,9 @@ Cursor starts it as a local command. Use a placeholder for the token:
 }
 ```
 
-Leave `AERODECK_API_URL` out of `env` to stay on the mock. Set it to an `http://` or `https://` URL to call a control plane. The process exposes deploy, status, logs, and rollback. Rollback waits until `confirm` is the boolean `true`.
+Leave `AERODECK_API_URL` out of `env` to stay on the mock. Set it to an `http://` or `https://` URL to call a control plane. A live deploy needs both `project_id` and `environment_id`. It creates a draft, scans dependencies, and launches. The launch plan uses port 8000 and strategy `auto`, because the process does not read the repository files. Use `aerodeck deploy` in the repository when the blueprint sets a port or addons. The process also exposes status, logs, and rollback. Rollback waits until `confirm` is the boolean `true`.
+
+The source archive is the GitHub release for this repository. The first release is `v0.1.0`. Later `feat:` commits on `main` bump the minor version, and `fix:` commits bump the patch version.
 
 ## Tests
 

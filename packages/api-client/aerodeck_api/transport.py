@@ -66,6 +66,13 @@ def json_object(raw: bytes, secret: str) -> Mapping[str, object]:
     return {str(key): value for key, value in parsed.items() if secret not in str(key)}
 
 
+def success_object(status: int, raw: bytes, secret: str) -> Mapping[str, object]:
+    """Discard answers 204 with an empty body. Every other success is a JSON object."""
+    if status == 204:
+        return {}
+    return json_object(raw, secret)
+
+
 def error_detail(raw: bytes, secret: str) -> str:
     try:
         parsed = json.loads(raw.decode("utf-8"))

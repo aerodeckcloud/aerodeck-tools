@@ -38,5 +38,5 @@ jobs:
         working-directory: packages/mcp-server
         run: python tests/test_tools.py
 
-      - name: Trivy workflow checks
-        run: python tests/test_security_workflow.py
+      - name: Workflow checks
+        run: python tests/test_security_workflow.py && python tests/test_release_workflow.py

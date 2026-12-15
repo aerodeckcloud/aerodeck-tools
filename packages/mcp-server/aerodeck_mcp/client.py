@@ -14,14 +14,18 @@ from aerodeck_mcp.shared_path import install
 
 install()
 
+from aerodeck_api.launch import LaunchStopped, queue_provision  # noqa: E402
 from aerodeck_api.transport import (  # noqa: E402
     error_detail,
-    json_object,
     opener,
     quote_segment,
     redact,
+    success_object,
 )
 from aerodeck_mcp.config import ServerConfig  # noqa: E402
+
+
+_NEED_TARGET = "Pass project_id and environment_id to start provision."
 
 
 class ToolFailure(Exception):
@@ -122,14 +126,32 @@ class HttpControlPlane:
     def deploy(
         self, repo_url: str, project_id: str | None, environment_id: str | None
     ) -> DeploymentView | LinkedRepository:
-        body: dict[str, str] = {"repo_url": repo_url}
-        if project_id is not None and environment_id is not None:
-            body["project_id"] = project_id
-            body["environment_id"] = environment_id
-        status, payload = self._request("POST", "/api/v1/deployments", body)
-        if status == 200:
+        try:
+            kind, payload = queue_provision(
+                self._stopped,
+                repo_url=repo_url,
+                project_id=project_id,
+                environment_id=environment_id,
+                plan_for=lambda step: _plan(repo_url, step),
+                missing_target=_NEED_TARGET,
+            )
+        except LaunchStopped as exc:
+            raise ToolFailure(exc.message) from None
+        if kind == "linked":
             return _linked_repository(payload)
         return self._deployment(payload)
+
+    def _stopped(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None,
+        timeout: float | None = None,
+    ) -> tuple[int, Mapping[str, object]]:
+        try:
+            return self._request(method, path, body, timeout=timeout)
+        except ToolFailure as exc:
+            raise LaunchStopped(exc.message) from None
 
     def status(self, deployment_id: str) -> DeploymentView:
         _, payload = self._request("GET", f"/api/v1/deployments/{_segment(deployment_id)}", None)
@@ -171,7 +193,11 @@ class HttpControlPlane:
         )
 
     def _request(
-        self, method: str, path: str, body: dict[str, str] | None
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None,
+        timeout: float | None = None,
     ) -> tuple[int, Mapping[str, object]]:
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = Request(
@@ -185,7 +211,7 @@ class HttpControlPlane:
             },
         )
         try:
-            with self._opener.open(request, timeout=self._timeout) as response:
+            with self._opener.open(request, timeout=self._timeout if timeout is None else timeout) as response:
                 raw = response.read()
                 status = int(response.status)
         except HTTPError as exc:
@@ -199,10 +225,27 @@ class HttpControlPlane:
         except Exception:
             raise ToolFailure("The control plane call could not be sent.") from None
         try:
-            payload = json_object(raw, self._credential)
+            payload = success_object(status, raw, self._credential)
         except ValueError as exc:
             raise ToolFailure(str(exc)) from None
         return status, payload
+
+
+def _plan(repo_url: str, step: str) -> dict[str, object]:
+    """Default launch plan. This process does not have the repository files."""
+    name = repo_url.rstrip("/").rsplit("/", 1)[-1]
+    if name.endswith(".git"):
+        name = name[: -len(".git")]
+    return {
+        "step": step,
+        "blueprint": {
+            "version": 1,
+            "name": name or "app",
+            "repo_url": repo_url,
+            "build": {"strategy": "auto", "dockerfile": "Dockerfile", "port": 8000},
+            "addons": [],
+        },
+    }
 
 
 def _segment(value: str) -> str:
