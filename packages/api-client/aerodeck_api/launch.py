@@ -78,8 +78,6 @@ def _allow_launch(request: Request, deployment_id: str) -> None:
 def _discard(request: Request, deployment_id: str, stopped: LaunchStopped) -> None:
     try:
         request("POST", f"/api/v1/deployments/{_segment(deployment_id)}/discard", None)
-    except LaunchStopped:
-        return
     except Exception as discard_error:
         raise LaunchStopped(f"{stopped.message} The draft could not be discarded.") from discard_error
 
