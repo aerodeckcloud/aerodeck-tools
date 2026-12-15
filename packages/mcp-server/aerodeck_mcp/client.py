@@ -17,10 +17,10 @@ install()
 from aerodeck_api.launch import LaunchStopped, queue_provision  # noqa: E402
 from aerodeck_api.transport import (  # noqa: E402
     error_detail,
-    json_object,
     opener,
     quote_segment,
     redact,
+    success_object,
 )
 from aerodeck_mcp.config import ServerConfig  # noqa: E402
 
@@ -225,7 +225,7 @@ class HttpControlPlane:
         except Exception:
             raise ToolFailure("The control plane call could not be sent.") from None
         try:
-            payload = json_object(raw, self._credential)
+            payload = success_object(status, raw, self._credential)
         except ValueError as exc:
             raise ToolFailure(str(exc)) from None
         return status, payload

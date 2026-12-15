@@ -20,10 +20,10 @@ install()
 from aerodeck_api.launch import SCAN_TIMEOUT, LaunchStopped, queue_provision  # noqa: E402
 from aerodeck_api.transport import (  # noqa: E402
     error_detail,
-    json_object,
     opener,
     quote_segment,
     redact,
+    success_object,
 )
 
 _ALREADY_LINKED = "This repository is already linked. No new deployment was started."
@@ -176,7 +176,7 @@ class HttpControlPlane:
     ) -> tuple[int, Mapping[str, object]]:
         status, raw = self._open(method, path, body, timeout)
         try:
-            payload = json_object(raw, self._credential)
+            payload = success_object(status, raw, self._credential)
         except ValueError as exc:
             raise CliError(str(exc)) from None
         return status, payload

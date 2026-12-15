@@ -66,7 +66,7 @@ def _live_args(directory: Path) -> list[str]:
     ]
 
 
-def _launch_server(logs: str, outcome: str = "no_manifest"):
+def _launch_server(logs: str, outcome: str = "no_manifest", discard_status: int = 204):
     seen: list[str] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -82,8 +82,11 @@ def _launch_server(logs: str, outcome: str = "no_manifest"):
                 self._json(200, json.dumps({"outcome": outcome}).encode())
                 return
             if self.path.endswith("/discard"):
-                self.send_response(204)
-                self.end_headers()
+                if discard_status == 204:
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+                self._json(discard_status, json.dumps({"detail": "draft delete failed"}).encode())
                 return
             if self.path.endswith("/launch"):
                 self._json(202, json.dumps({"id": "dep-1", "status": "queued"}).encode())
@@ -368,6 +371,7 @@ class DeployTest(unittest.TestCase):
                 )
                 self.assertEqual(code, 1)
                 self.assertIn("Dependency findings", stderr.getvalue())
+                self.assertNotIn("could not be discarded", stderr.getvalue())
                 self.assertNotIn(LIVE, stdout.getvalue())
         finally:
             server.shutdown()
@@ -381,6 +385,37 @@ class DeployTest(unittest.TestCase):
                 "/api/v1/deployments/dep-1/discard",
             ],
         )
+
+    def test_a_failed_discard_keeps_the_scan_error(self) -> None:
+        server, thread, seen = _launch_server("", outcome="findings", discard_status=500)
+        try:
+            port = server.server_address[1]
+            api = HttpControlPlane(
+                CliConfig(api_url=f"http://127.0.0.1:{port}", credential=SECRET, mock=False)
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                _repo(directory)
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                code = main(
+                    _live_args(directory),
+                    stdout=stdout,
+                    stderr=stderr,
+                    env={"AERODECK_TOKEN": SECRET},
+                    home=directory / "home",
+                    api=api,
+                )
+                self.assertEqual(code, 1)
+                self.assertIn("Dependency findings", stderr.getvalue())
+                self.assertIn("could not be discarded", stderr.getvalue())
+                self.assertNotIn(LIVE, stdout.getvalue())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertIn("/api/v1/deployments/dep-1/discard", seen)
+        self.assertNotIn("/api/v1/deployments/dep-1/launch", seen)
 
     def test_a_live_deploy_without_a_target_does_not_call_the_control_plane(self) -> None:
         server, thread, seen = _launch_server("")

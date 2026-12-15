@@ -237,8 +237,50 @@ class HttpControlPlaneTest(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
         self.assertIn("acknowledged", caught.exception.message)
+        self.assertNotIn("could not be discarded", caught.exception.message)
         self.assertEqual(seen[-1], "/api/v1/deployments/dep-1/discard")
         self.assertNotIn("/api/v1/deployments/dep-1/launch", seen)
+
+    def test_a_failed_discard_keeps_the_scan_error(self) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                if self.path.endswith("/security/scan"):
+                    payload = {"outcome": "findings"}
+                    status = 200
+                elif self.path.endswith("/discard"):
+                    payload = {"detail": "draft delete failed"}
+                    status = 500
+                else:
+                    payload = {"deployment": {"id": "dep-1", "status": "draft"}}
+                    status = 201
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            api = HttpControlPlane(
+                ServerConfig(api_url=f"http://127.0.0.1:{port}", credential=SECRET, mock=False)
+            )
+            with self.assertRaises(ToolFailure) as caught:
+                api.deploy("https://github.com/acme/app", "project-1", "environment-1")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertIn("acknowledged", caught.exception.message)
+        self.assertIn("could not be discarded", caught.exception.message)
 
     def test_linked_repository_is_not_returned_as_a_deployment(self) -> None:
         class Handler(BaseHTTPRequestHandler):
