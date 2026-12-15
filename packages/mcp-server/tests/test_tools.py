@@ -129,16 +129,33 @@ class ToolBehaviorTest(unittest.TestCase):
 
 
 class HttpControlPlaneTest(unittest.TestCase):
-    def test_deploy_sends_the_bearer_credential_and_returns_a_url(self) -> None:
-        seen: dict[str, str] = {}
+    def test_a_live_deploy_requires_a_project_and_an_environment(self) -> None:
+        api = HttpControlPlane(ServerConfig(api_url="http://127.0.0.1:9", credential=SECRET, mock=False))
+        with self.assertRaises(ToolFailure) as caught:
+            api.deploy("https://github.com/acme/app", None, None)
+        self.assertIn("project_id and environment_id", caught.exception.message)
+
+    def test_deploy_drafts_scans_and_launches(self) -> None:
+        seen: list[tuple[str, str, bytes]] = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:  # noqa: N802
-                seen["authorization"] = self.headers.get("Authorization", "")
                 length = int(self.headers.get("Content-Length", "0"))
-                self.rfile.read(length)
-                body = json.dumps({"id": "dep-1", "status": "queued"}).encode("utf-8")
-                self.send_response(201)
+                raw = self.rfile.read(length)
+                seen.append((self.path, self.headers.get("Authorization", ""), raw))
+                if self.path == "/api/v1/deployments/draft":
+                    code, payload = 201, {"deployment": {"id": "dep-1", "status": "draft"}}
+                elif self.path == "/api/v1/deployments/dep-1/security/scan":
+                    code, payload = 200, {"outcome": "no_manifest"}
+                elif self.path == "/api/v1/deployments/dep-1/launch":
+                    code, payload = 202, {"id": "dep-1", "status": "queued"}
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -155,15 +172,73 @@ class HttpControlPlaneTest(unittest.TestCase):
             api = HttpControlPlane(
                 ServerConfig(api_url=f"http://127.0.0.1:{port}", credential=SECRET, mock=False)
             )
-            view = api.deploy("https://github.com/acme/app", None, None)
+            view = api.deploy("https://github.com/acme/app", "project-1", "environment-1")
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
-        self.assertEqual(seen["authorization"], f"Bearer {SECRET}")
+        self.assertEqual(
+            [path for path, _, _ in seen],
+            [
+                "/api/v1/deployments/draft",
+                "/api/v1/deployments/dep-1/security/scan",
+                "/api/v1/deployments/dep-1/launch",
+            ],
+        )
+        self.assertTrue(all(authorization == f"Bearer {SECRET}" for _, authorization, _ in seen))
+        launch = json.loads(seen[2][2])
+        self.assertEqual(launch["project_id"], "project-1")
+        self.assertEqual(launch["environment_id"], "environment-1")
+        self.assertEqual(launch["plan"]["step"], "launch")
+        self.assertEqual(launch["plan"]["blueprint"]["build"]["port"], 8000)
         self.assertEqual(view.phase, "queued")
         self.assertTrue(view.url.endswith("/api/v1/deployments/dep-1"))
         self.assertNotIn(SECRET, view.url)
+
+    def test_scan_findings_discard_the_draft(self) -> None:
+        seen: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(length)
+                seen.append(self.path)
+                if self.path.endswith("/security/scan"):
+                    payload = {"outcome": "findings"}
+                elif self.path.endswith("/discard"):
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                else:
+                    payload = {"deployment": {"id": "dep-1", "status": "draft"}}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(201 if self.path.endswith("/draft") else 200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            api = HttpControlPlane(
+                ServerConfig(api_url=f"http://127.0.0.1:{port}", credential=SECRET, mock=False)
+            )
+            with self.assertRaises(ToolFailure) as caught:
+                api.deploy("https://github.com/acme/app", "project-1", "environment-1")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertIn("acknowledged", caught.exception.message)
+        self.assertEqual(seen[-1], "/api/v1/deployments/dep-1/discard")
+        self.assertNotIn("/api/v1/deployments/dep-1/launch", seen)
 
     def test_linked_repository_is_not_returned_as_a_deployment(self) -> None:
         class Handler(BaseHTTPRequestHandler):
@@ -195,8 +270,16 @@ class HttpControlPlaneTest(unittest.TestCase):
             api = HttpControlPlane(
                 ServerConfig(api_url=f"http://127.0.0.1:{port}", credential=SECRET, mock=False)
             )
-            view = api.deploy("https://github.com/acme/app", None, None)
-            answer = call_tool("deploy", {"repo_url": "https://github.com/acme/app"}, api)
+            view = api.deploy("https://github.com/acme/app", "project-1", "environment-1")
+            answer = call_tool(
+                "deploy",
+                {
+                    "repo_url": "https://github.com/acme/app",
+                    "project_id": "project-1",
+                    "environment_id": "environment-1",
+                },
+                api,
+            )
         finally:
             server.shutdown()
             server.server_close()

@@ -15,7 +15,9 @@ def tool_specs() -> list[dict[str, Any]]:
         {
             "name": "deploy",
             "description": (
-                "Create a deployment for a GitHub repository and return its phase and URL. "
+                "Queue provision for a GitHub repository and return its phase and URL. "
+                "project_id and environment_id are both required. "
+                "The launch plan uses port 8000 and strategy auto, because this process does not read the repository files. "
                 "If the repository is already linked, report that and do not return a deployment URL."
             ),
             "inputSchema": {
