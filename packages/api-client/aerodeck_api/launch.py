@@ -54,8 +54,8 @@ def queue_provision(
                 "environment_id": environment_id,
             },
         )
-    except LaunchStopped:
-        _discard(request, deployment_id)
+    except LaunchStopped as stopped:
+        _discard(request, deployment_id, stopped)
         raise
     return "launched", launched
 
@@ -75,11 +75,13 @@ def _allow_launch(request: Request, deployment_id: str) -> None:
     raise LaunchStopped(SCAN_STOPPED)
 
 
-def _discard(request: Request, deployment_id: str) -> None:
+def _discard(request: Request, deployment_id: str, stopped: LaunchStopped) -> None:
     try:
         request("POST", f"/api/v1/deployments/{_segment(deployment_id)}/discard", None)
     except LaunchStopped:
         return
+    except Exception as discard_error:
+        raise LaunchStopped(f"{stopped.message} The draft could not be discarded.") from discard_error
 
 
 def _draft_id(payload: Mapping[str, object]) -> str:
