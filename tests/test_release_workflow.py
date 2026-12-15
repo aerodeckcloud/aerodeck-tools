@@ -61,6 +61,7 @@ def main() -> None:
         {"type": "feat", "release": "minor"},
         {"type": "fix", "release": "patch"},
         {"type": "perf", "release": False},
+        {"revert": True, "release": False},
     ]:
         raise SystemExit("only feat and fix commits may cut a release")
     print("release workflow checks passed")
