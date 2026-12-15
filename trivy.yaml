@@ -1,0 +1,14 @@
+# Trivy scan for this repository. Fail on high and critical findings.
+
+severity:
+  - HIGH
+  - CRITICAL
+
+exit-code: 1
+
+scan:
+  skip-dirs:
+    - "**/.git"
+    - "**/.venv"
+    - "**/venv"
+    - "**/__pycache__"

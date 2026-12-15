@@ -42,6 +42,7 @@ How to review:
 - A behaviour change without a test → MAJOR.
 - A swallowed exception (`except Exception: pass`) → MAJOR.
 - A GitHub Action that is not pinned to a commit SHA, or a workflow with `permissions` broader than the job needs → MAJOR.
+- Removing the Trivy secret and vulnerability scan, or letting a high or critical finding pass → MAJOR. The scan uses `contents: read`.
 - Duplicated logic of about five identical lines, or the same validation in two places → MAJOR. The shared client belongs in `packages/api-client`.
 - A function past about 50 lines, or a public function missing type hints → MINOR.
 - Commented-out code, debug prints, or a leftover `breakpoint()` → MINOR.
