@@ -17,6 +17,7 @@ from aerodeck_cli.shared_path import install
 
 install()
 
+from aerodeck_api.launch import SCAN_TIMEOUT, LaunchStopped, queue_provision  # noqa: E402
 from aerodeck_api.transport import (  # noqa: E402
     error_detail,
     json_object,
@@ -32,11 +33,6 @@ _QUEUE_FAILED = "Provision queue failed"
 _FAILED_PREFIX = "Provision failed:"
 _FAILURE_LINE = "Provision failed: PermanentJobError"
 _NEED_TARGET = "Pass --project-id and --environment-id to start provision."
-# Git clone is allowed 45 seconds and the advisory query 30 seconds.
-SCAN_TIMEOUT = 90.0
-_FINDINGS = "Dependency findings must be acknowledged before deploying."
-_SCAN_STOPPED = "The dependency scan did not complete."
-_LAUNCHABLE = frozenset({"no_manifest", "no_advisories"})
 
 
 def is_failure_line(line: str) -> bool:
@@ -124,54 +120,34 @@ class HttpControlPlane:
         environment_id: str | None,
         spec: LaunchSpec | None = None,
     ) -> DeploymentStarted | LinkedRepository:
-        # POST /deployments only stores a row. Launch is what queues provision.
-        if project_id is None or environment_id is None:
-            raise CliError(_NEED_TARGET)
         if spec is None:
             raise CliError("The blueprint could not be read.")
-        status, payload = self._request(
-            "POST",
-            "/api/v1/deployments/draft",
-            {"repo_url": repo_url, "plan": _plan(spec, "build")},
-        )
-        if status == 200:
-            return LinkedRepository()
-        deployment_id = _draft_id(payload)
         try:
-            self._allow_launch(deployment_id)
-            _, launched = self._request(
-                "POST",
-                f"/api/v1/deployments/{_segment(deployment_id)}/launch",
-                {
-                    "plan": _plan(spec, "launch"),
-                    "project_id": project_id,
-                    "environment_id": environment_id,
-                },
+            kind, payload = queue_provision(
+                self._stopped,
+                repo_url=repo_url,
+                project_id=project_id,
+                environment_id=environment_id,
+                plan_for=lambda step: _plan(spec, step),
+                missing_target=_NEED_TARGET,
             )
-        except CliError:
-            self._discard(deployment_id)
-            raise
-        return _started(self._base, launched, deployment_id)
+        except LaunchStopped as exc:
+            raise CliError(exc.message) from None
+        if kind == "linked":
+            return LinkedRepository()
+        return _started(self._base, payload, _launched_id(payload))
 
-    def _allow_launch(self, deployment_id: str) -> None:
-        _, payload = self._request(
-            "POST",
-            f"/api/v1/deployments/{_segment(deployment_id)}/security/scan",
-            None,
-            timeout=SCAN_TIMEOUT,
-        )
-        outcome = payload.get("outcome")
-        if outcome in _LAUNCHABLE:
-            return
-        if outcome == "findings":
-            raise CliError(_FINDINGS)
-        raise CliError(_SCAN_STOPPED)
-
-    def _discard(self, deployment_id: str) -> None:
+    def _stopped(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None,
+        timeout: float | None = None,
+    ) -> tuple[int, Mapping[str, object]]:
         try:
-            self._open("POST", f"/api/v1/deployments/{_segment(deployment_id)}/discard", None)
-        except CliError:
-            return
+            return self._request(method, path, body, timeout=timeout)
+        except CliError as exc:
+            raise LaunchStopped(exc.message) from None
 
     def stream(self, deployment_id: str) -> Iterator[str]:
         path = f"/api/v1/deployments/{_segment(deployment_id)}/logs"
@@ -257,14 +233,11 @@ def _plan(spec: LaunchSpec, step: str) -> dict[str, object]:
     return body
 
 
-def _draft_id(payload: Mapping[str, object]) -> str:
-    deployment = payload.get("deployment")
-    if not isinstance(deployment, Mapping):
-        raise CliError("The control plane response did not include a deployment.")
-    raw_id = deployment.get("id")
-    if not isinstance(raw_id, str) or not raw_id:
-        raise CliError("The control plane response did not include a deployment.")
-    return raw_id
+def _launched_id(payload: Mapping[str, object]) -> str:
+    raw_id = payload.get("id")
+    if isinstance(raw_id, str) and raw_id:
+        return raw_id
+    raise CliError("The control plane response did not include a deployment.")
 
 
 def _started(base: str, payload: Mapping[str, object], fallback_id: str) -> DeploymentStarted:

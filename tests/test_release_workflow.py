@@ -32,6 +32,7 @@ def main() -> None:
         "needs: test",
         "gh release create v0.1.0",
         "semantic-release@26.0.2",
+        'node-version: "26"',
         "secrets.GITHUB_TOKEN",
     ):
         if required not in code:
@@ -52,6 +53,13 @@ def main() -> None:
     github = next(item for item in plugins if isinstance(item, list) and item[0] == "@semantic-release/github")
     if github[1].get("assets") != []:
         raise SystemExit("the GitHub release must not upload extra assets")
+    analyzer = next(item for item in plugins if isinstance(item, list) and item[0] == "@semantic-release/commit-analyzer")
+    rules = analyzer[1]["releaseRules"]
+    if rules[:2] != [
+        {"type": "feat", "release": "minor"},
+        {"type": "fix", "release": "patch"},
+    ] or rules[-1] != {"release": False}:
+        raise SystemExit("only feat and fix commits may cut a release")
     print("release workflow checks passed")
 
 

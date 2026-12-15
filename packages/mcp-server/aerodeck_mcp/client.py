@@ -14,6 +14,7 @@ from aerodeck_mcp.shared_path import install
 
 install()
 
+from aerodeck_api.launch import LaunchStopped, queue_provision  # noqa: E402
 from aerodeck_api.transport import (  # noqa: E402
     error_detail,
     json_object,
@@ -25,11 +26,6 @@ from aerodeck_mcp.config import ServerConfig  # noqa: E402
 
 
 _NEED_TARGET = "Pass project_id and environment_id to start provision."
-# Git clone is allowed 45 seconds and the advisory query 30 seconds.
-SCAN_TIMEOUT = 90.0
-_FINDINGS = "Dependency findings must be acknowledged before deploying."
-_SCAN_STOPPED = "The dependency scan did not complete."
-_LAUNCHABLE = frozenset({"no_manifest", "no_advisories"})
 
 
 class ToolFailure(Exception):
@@ -130,52 +126,32 @@ class HttpControlPlane:
     def deploy(
         self, repo_url: str, project_id: str | None, environment_id: str | None
     ) -> DeploymentView | LinkedRepository:
-        # POST /deployments only stores a row. Launch is what queues provision.
-        if project_id is None or environment_id is None:
-            raise ToolFailure(_NEED_TARGET)
-        status, payload = self._request(
-            "POST",
-            "/api/v1/deployments/draft",
-            {"repo_url": repo_url, "plan": _plan(repo_url, "build")},
-        )
-        if status == 200:
-            return _linked_repository(payload)
-        deployment_id = _draft_id(payload)
         try:
-            self._allow_launch(deployment_id)
-            _, launched = self._request(
-                "POST",
-                f"/api/v1/deployments/{_segment(deployment_id)}/launch",
-                {
-                    "plan": _plan(repo_url, "launch"),
-                    "project_id": project_id,
-                    "environment_id": environment_id,
-                },
+            kind, payload = queue_provision(
+                self._stopped,
+                repo_url=repo_url,
+                project_id=project_id,
+                environment_id=environment_id,
+                plan_for=lambda step: _plan(repo_url, step),
+                missing_target=_NEED_TARGET,
             )
-        except ToolFailure:
-            self._discard(deployment_id)
-            raise
-        return self._deployment(launched, fallback_id=deployment_id)
+        except LaunchStopped as exc:
+            raise ToolFailure(exc.message) from None
+        if kind == "linked":
+            return _linked_repository(payload)
+        return self._deployment(payload)
 
-    def _allow_launch(self, deployment_id: str) -> None:
-        _, payload = self._request(
-            "POST",
-            f"/api/v1/deployments/{_segment(deployment_id)}/security/scan",
-            None,
-            timeout=SCAN_TIMEOUT,
-        )
-        outcome = payload.get("outcome")
-        if outcome in _LAUNCHABLE:
-            return
-        if outcome == "findings":
-            raise ToolFailure(_FINDINGS)
-        raise ToolFailure(_SCAN_STOPPED)
-
-    def _discard(self, deployment_id: str) -> None:
+    def _stopped(
+        self,
+        method: str,
+        path: str,
+        body: Mapping[str, object] | None,
+        timeout: float | None = None,
+    ) -> tuple[int, Mapping[str, object]]:
         try:
-            self._request("POST", f"/api/v1/deployments/{_segment(deployment_id)}/discard", None)
-        except ToolFailure:
-            return
+            return self._request(method, path, body, timeout=timeout)
+        except ToolFailure as exc:
+            raise LaunchStopped(exc.message) from None
 
     def status(self, deployment_id: str) -> DeploymentView:
         _, payload = self._request("GET", f"/api/v1/deployments/{_segment(deployment_id)}", None)
@@ -270,16 +246,6 @@ def _plan(repo_url: str, step: str) -> dict[str, object]:
             "addons": [],
         },
     }
-
-
-def _draft_id(payload: Mapping[str, object]) -> str:
-    deployment = payload.get("deployment")
-    if not isinstance(deployment, Mapping):
-        raise ToolFailure("The control plane response did not include a deployment.")
-    raw_id = deployment.get("id")
-    if not isinstance(raw_id, str) or not raw_id:
-        raise ToolFailure("The control plane response did not include a deployment.")
-    return raw_id
 
 
 def _segment(value: str) -> str:
